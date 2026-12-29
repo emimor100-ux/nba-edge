@@ -714,13 +714,13 @@ async function cargarPartidosNBA(manual) {
 
 
 // === ROSTERS Y PROPS EN VIVO (100% dinámicos, sin listas viejas fijas) ===
-const LIVE_ROSTER_CACHE = {}; // eventId -> array of props
+const LIVE_ROSTER_CACHE = {};
 
-function buildPropsFromSummary(summary, game) {
+function buildPropsFromSummary(summary) {
   const props = [];
   if (!summary) return props;
 
-  // 1) Extraer líderes y jugadores del boxscore si el partido ya empezó o terminó
+  // 1) Boxscore si el partido ya empezó o terminó
   const boxPlayers = (summary.boxscore && summary.boxscore.players) || [];
   boxPlayers.forEach(teamBlock => {
     const tAbbr = (teamBlock.team && teamBlock.team.abbreviation) || '';
@@ -754,7 +754,7 @@ function buildPropsFromSummary(summary, game) {
     });
   });
 
-  // 2) Si aún no hay boxscore (pre-partido), usar los líderes actuales de la temporada del evento (summary.leaders)
+  // 2) Líderes actuales de temporada (pre-partido)
   if (!props.length && Array.isArray(summary.leaders)) {
     summary.leaders.forEach(teamBlock => {
       const tAbbr = (teamBlock.team && teamBlock.team.abbreviation) || '';
@@ -791,7 +791,6 @@ async function fetchGameSummary(eventId) {
   if (!cleanId) return null;
   if (LIVE_ROSTER_CACHE[cleanId]) return LIVE_ROSTER_CACHE[cleanId];
 
-  // Intentar primero vía tu proxy Netlify (si ya actualizaste nba.js)
   try {
     const r = await fetch('/.netlify/functions/nba?event=' + encodeURIComponent(cleanId), { cache: 'no-store' });
     if (r.ok) {
@@ -803,7 +802,6 @@ async function fetchGameSummary(eventId) {
     }
   } catch (e) {}
 
-  // Fallback directo al endpoint público de ESPN Summary
   try {
     const r2 = await fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=' + encodeURIComponent(cleanId), { cache: 'no-store' });
     if (r2.ok) {
@@ -822,12 +820,10 @@ function makeNBAPropCard(p) {
   const pillCls = isOver ? 'pill-ev' : 'pill-live';
   const card = document.createElement('div');
   card.className = 'prop-card';
-  const avgText = (p.cat === 'DD' || p.cat === 'TD') ? (Math.round(p.avg * 100) + '% de juegos') : p.avg;
-  const projText = (p.cat === 'DD' || p.cat === 'TD') ? (Math.round(p.proj * 100) + '% prob.') : p.proj;
   card.innerHTML =
     '<h4><span>' + p.player + ' (' + p.team + ')</span><span class="pill ' + pillCls + '">' + p.cat + ' • ' + p.side + '</span></h4>' +
     '<div style="font-size:.86rem;margin-top:2px;"><strong>' + p.label + ' — Línea: ' + p.line + '</strong></div>' +
-    '<div style="font-size:.8rem;color:var(--muted);">Actual / Prom.: <strong style="color:var(--text);">' + avgText + '</strong> &nbsp;|&nbsp; Proyección: <strong style="color:#fdba74;">' + projText + '</strong></div>' +
+    '<div style="font-size:.8rem;color:var(--muted);">Actual / Prom.: <strong style="color:var(--text);">' + p.avg + '</strong> &nbsp;|&nbsp; Proyección: <strong style="color:#fdba74;">' + p.proj + '</strong></div>' +
     '<p style="font-size:.78rem;color:var(--muted);line-height:1.4;">' + p.note + '</p>' +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:6px;font-size:.78rem;">' +
       '<span>Prob: <strong>' + p.prob + '%</strong> | Cuota: <strong>' + p.odds.toFixed(2) + '</strong></span>' +
@@ -843,12 +839,12 @@ async function renderGameProps() {
   grid.innerHTML = '<div class="prop-card"><p style="color:var(--muted);font-size:.84rem;">Cargando jugadores y estadísticas reales de <strong>' + currentGame.away + ' @ ' + currentGame.home + '</strong>...</p></div>';
 
   const summary = await fetchGameSummary(currentGame.id);
-  const props = buildPropsFromSummary(summary, currentGame);
+  const props = buildPropsFromSummary(summary);
   const filtered = props.filter(p => cat === 'ALL' || p.cat === cat);
 
   grid.innerHTML = '';
   if (!filtered.length) {
-    grid.innerHTML = '<div class="prop-card"><p style="color:var(--muted);font-size:.84rem;">Aún no hay estadísticas disponibles para esta categoría en ' + currentGame.away + ' @ ' + currentGame.home + '. Actualiza tu <code>netlify/functions/nba.js</code> con el código nuevo para que el proxy jale los rosters en vivo.</p></div>';
+    grid.innerHTML = '<div class="prop-card"><p style="color:var(--muted);font-size:.84rem;">Aún no hay estadísticas disponibles para esta categoría en ' + currentGame.away + ' @ ' + currentGame.home + '.</p></div>';
     return;
   }
   filtered.forEach(p => grid.appendChild(makeNBAPropCard(p)));
@@ -869,7 +865,7 @@ async function renderAllProps() {
   const sampleGames = GAMES.slice(0, 6);
   for (const g of sampleGames) {
     const s = await fetchGameSummary(g.id);
-    allProps.push(...buildPropsFromSummary(s, g));
+    allProps.push(...buildPropsFromSummary(s));
   }
 
   grid.innerHTML = '';
@@ -880,472 +876,7 @@ async function renderAllProps() {
   }
   filtered.forEach(p => grid.appendChild(makeNBAPropCard(p)));
 }
-  try { window.scrollTo(0, 0); } catch (e) {}
-}
 
-function openGame(gameId) {
-  const sel = document.getElementById('game-select');
-  if (sel) sel.value = gameId;
-  const found = GAMES.find(g => g.id === gameId);
-  if (found) currentGame = found;
-  showTab('game', document.querySelectorAll('nav button')[2] || null);
-}
-
-function normalCdf(z) {
-  const t = 1 / (1 + 0.2316419 * Math.abs(z));
-  const d = 0.3989423 * Math.exp(-z * z / 2);
-  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
-  return z > 0 ? 1 - p : p;
-}
-
-function parseOddsToDecimal(val) {
-  if (val === null || val === undefined) return null;
-  const s = String(val).trim();
-  if (!s) return null;
-  const n = parseFloat(s);
-  if (isNaN(n)) return null;
-  if (s.startsWith('+') || s.startsWith('-') || Math.abs(n) >= 100) {
-    if (n >= 100) return 1 + (n / 100);
-    if (n <= -100) return 1 + (100 / Math.abs(n));
-    return null;
-  }
-  return n > 1.01 ? n : null;
-}
-
-function logoBadge(abbr, lg) {
-  return '<span class="team-logo' + (lg ? ' team-logo-lg' : '') + '" style="background:#263042;color:#fff">' + abbr + '</span>';
-}
-
-function renderGameView() {
-  if (!GAMES.length) return;
-  const id = document.getElementById('game-select').value;
-  currentGame = GAMES.find(g => g.id === id) || GAMES[0];
-  document.getElementById('gv-title').innerHTML =
-    '<span class="team-chip">' + logoBadge(currentGame.awayAbbr, true) + '<span>' + currentGame.away + '</span></span>' +
-    ' <span style="color:var(--muted);font-weight:400;margin:0 6px;">@</span> ' +
-    '<span class="team-chip">' + logoBadge(currentGame.homeAbbr, true) + '<span>' + currentGame.home + '</span></span>';
-  document.getElementById('gv-meta').textContent = currentGame.time + ' • ' + currentGame.venue;
-  document.getElementById('gv-summary').textContent =
-    'Línea de referencia: ' + currentGame.spread + ' | Total (O/U): ' + currentGame.total +
-    ' | Proyección base: ' + currentGame.away + ' ' + currentGame.awayProj + ' – ' + currentGame.homeProj + ' ' + currentGame.home;
-
-  const elScore = document.getElementById('gv-live-score');
-  const elProj = document.getElementById('gv-live-proj');
-  const elPick = document.getElementById('gv-live-pick');
-  const hasScore = (currentGame.awayScore !== undefined && currentGame.homeScore !== undefined);
-  const aProj = Number(currentGame.awayProj);
-  const hProj = Number(currentGame.homeProj);
-  const projDiff = hProj - aProj;
-
-  if (hasScore) {
-    const aS = Number(currentGame.awayScore);
-    const hS = Number(currentGame.homeScore);
-    const diff = hS - aS;
-    const totalNow = aS + hS;
-    const estAway = Math.max(aS, Math.round((aS * 0.55 + aProj * 0.45) * 10) / 10);
-    const estHome = Math.max(hS, Math.round((hS * 0.55 + hProj * 0.45) * 10) / 10);
-    const estTotal = Math.round((estAway + estHome) * 10) / 10;
-
-    elScore.textContent = currentGame.away + ' ' + aS + ' – ' + hS + ' ' + currentGame.home + ' (' + currentGame.time + ')';
-    elProj.textContent = currentGame.away + ' ' + estAway + ' – ' + estHome + ' ' + currentGame.home + ' (Total est: ' + estTotal + ' pts)';
-
-    if (projDiff > 2 && diff < 0) {
-      elPick.textContent = currentGame.home + ' ML / Spread en vivo (favorito del modelo abajo por ' + Math.abs(diff) + ' pts)';
-    } else if (projDiff < -2 && diff > 0) {
-      elPick.textContent = currentGame.away + ' ML / Spread en vivo (favorito del modelo abajo por ' + diff + ' pts)';
-    } else if (totalNow > currentGame.total * 0.62) {
-      elPick.textContent = 'Over ' + currentGame.total + ' en vivo (ritmo alto: ' + totalNow + ' pts acumulados)';
-    } else if (Math.abs(diff) >= 12) {
-      const leader = diff > 0 ? currentGame.home : currentGame.away;
-      elPick.textContent = leader + ' ML / Ventaja amplia (+ ' + Math.abs(diff) + ' pts)';
-    } else {
-      elPick.textContent = (projDiff >= 0 ? currentGame.home : currentGame.away) + ' (' + currentGame.spread + ') — evalúa el momio actual abajo en la calculadora +EV';
-    }
-  } else {
-    elScore.textContent = 'Sin marcador aún (' + currentGame.time + ')';
-    elProj.textContent = currentGame.away + ' ' + aProj + ' – ' + hProj + ' ' + currentGame.home + ' (O/U ' + currentGame.total + ')';
-    elPick.textContent = (projDiff >= 0 ? currentGame.home : currentGame.away) + ' (' + currentGame.spread + ')';
-  }
-
-  document.getElementById('gv-pick').innerHTML =
-    '<strong>Lectura del modelo:</strong><br>' + elPick.textContent +
-    '<br><br><strong>Spread ref.:</strong> ' + currentGame.spread +
-    '<br><strong>Total (O/U):</strong> ' + currentGame.total;
-
-  document.getElementById('lbl-ml-away').textContent = 'ML ' + currentGame.away;
-  document.getElementById('lbl-ml-home').textContent = 'ML ' + currentGame.home;
-  document.getElementById('lbl-spread-line').textContent = 'Spread ' + currentGame.away;
-  document.getElementById('lbl-spread-away').textContent = 'Cuota ' + currentGame.away;
-  document.getElementById('lbl-spread-home').textContent = 'Cuota ' + currentGame.home;
-  document.getElementById('in-total-line').value = currentGame.total;
-  if (currentGame.spreadAwayNum !== undefined) document.getElementById('in-spread-line').value = currentGame.spreadAwayNum;
-
-  runMonteCarlo();
-  calcMarketEdges();
-  renderGameProps();
-}
-
-function runMonteCarlo() {
-  if (!currentGame) return;
-  const b2bA = document.getElementById('wf-b2b-away').checked;
-  const b2bH = document.getElementById('wf-b2b-home').checked;
-  const fast = document.getElementById('wf-fast').checked;
-  const aMean = Number(currentGame.awayProj) - (b2bA ? 2.5 : 0) + (fast ? 3 : 0);
-  const hMean = Number(currentGame.homeProj) - (b2bH ? 2.5 : 0) + (fast ? 3 : 0);
-
-  let awayWins = 0, homeWins = 0;
-  const bins = new Array(20).fill(0);
-  const N = 10000;
-  for (let i = 0; i < N; i++) {
-    const r1 = (Math.random() + Math.random() + Math.random() - 1.5) * 16;
-    const r2 = (Math.random() + Math.random() + Math.random() - 1.5) * 16;
-    const as = Math.max(70, Math.round(aMean + r1));
-    const hs = Math.max(70, Math.round(hMean + r2));
-    if (hs > as) homeWins++; else if (as > hs) awayWins++; else homeWins += 0.5;
-    const idx = Math.min(19, Math.max(0, Math.floor((hs - as + 25) / 2.5)));
-    bins[idx]++;
-  }
-  const hwPct = ((homeWins / N) * 100).toFixed(1);
-  const awPct = (100 - hwPct).toFixed(1);
-  document.getElementById('mc-result').textContent = currentGame.away + ' ' + awPct + '% | ' + currentGame.home + ' ' + hwPct + '%';
-
-  const c = document.getElementById('mc-canvas');
-  const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, c.width, c.height);
-  const maxB = Math.max(...bins);
-  const bw = c.width / bins.length;
-  bins.forEach((b, i) => {
-    const h = (b / maxB) * (c.height - 34);
-    ctx.fillStyle = i >= 10 ? '#f97316' : '#38bdf8';
-    ctx.fillRect(i * bw + 3, c.height - 20 - h, bw - 6, h);
-  });
-  ctx.fillStyle = '#98a4bc'; ctx.font = '11px sans-serif';
-  ctx.fillText('← Gana ' + currentGame.away, 10, 16);
-  ctx.fillText('Gana ' + currentGame.home + ' →', c.width - 135, 16);
-}
-
-function calcMarketEdges() {
-  if (!currentGame) return;
-  const aMean = Number(currentGame.awayProj);
-  const hMean = Number(currentGame.homeProj);
-  const diffMean = aMean - hMean;
-  const totalMean = aMean + hMean;
-
-  const candidates = [];
-  function push(name, oddsStr, modelProb) {
-    const dec = parseOddsToDecimal(oddsStr);
-    if (!dec) return;
-    const imp = 1 / dec;
-    const ev = (modelProb * dec - 1) * 100;
-    const edge = (modelProb - imp) * 100;
-    const b = dec - 1;
-    const qK = Math.max(0, b > 0 ? ((b * modelProb - (1 - modelProb)) / b) : 0) * 25;
-    candidates.push({ name, dec, imp: imp * 100, prob: modelProb * 100, edge, ev, qK });
-  }
-
-  const pAwayML = normalCdf(diffMean / 11.5);
-  push(currentGame.away + ' ML', document.getElementById('in-ml-away').value, pAwayML);
-  push(currentGame.home + ' ML', document.getElementById('in-ml-home').value, 1 - pAwayML);
-
-  const spLine = parseFloat(document.getElementById('in-spread-line').value);
-  if (!isNaN(spLine)) {
-    const pAwaySp = normalCdf((diffMean + spLine) / 11.5);
-    push(currentGame.away + ' ' + (spLine > 0 ? '+' : '') + spLine, document.getElementById('in-spread-away').value, pAwaySp);
-    push(currentGame.home + ' ' + (-spLine > 0 ? '+' : '') + (-spLine), document.getElementById('in-spread-home').value, 1 - pAwaySp);
-  }
-
-  const tLine = parseFloat(document.getElementById('in-total-line').value);
-  if (!isNaN(tLine)) {
-    const pOver = normalCdf((totalMean - tLine) / 16.5);
-    push('Over ' + tLine, document.getElementById('in-over-odds').value, pOver);
-    push('Under ' + tLine, document.getElementById('in-under-odds').value, 1 - pOver);
-  }
-
-  candidates.sort((a, b) => b.ev - a.ev);
-  const banner = document.getElementById('best-opportunity-banner');
-  const tbody = document.getElementById('market-edges-tbody');
-  tbody.innerHTML = '';
-  if (!candidates.length) { banner.textContent = 'Agrega cuotas válidas.'; return; }
-
-  const best = candidates[0];
-  banner.innerHTML = best.ev > 0
-    ? '🏆 <strong>MEJOR OPORTUNIDAD:</strong> <span class="ev-pos">' + best.name + '</span> @ <strong>' + best.dec.toFixed(2) + '</strong> | EV: <span class="ev-pos">+' + best.ev.toFixed(2) + '%</span> | 1/4 Kelly: <strong>' + best.qK.toFixed(2) + '%</strong>'
-    : '⚠️ Sin +EV con estas cuotas. La menos castigada es <strong>' + best.name + '</strong> (EV: <span class="ev-neg">' + best.ev.toFixed(2) + '%</span>).';
-
-  candidates.forEach((c, i) => {
-    const tr = document.createElement('tr');
-    if (i === 0 && c.ev > 0) tr.className = 'edge-row-best';
-    tr.innerHTML = '<td><strong>#' + (i + 1) + '</strong></td><td>' + c.name + '</td><td>' + c.dec.toFixed(2) + '</td><td>' + c.imp.toFixed(1) + '%</td><td>' + c.prob.toFixed(1) + '%</td><td>' + (c.edge >= 0 ? '+' : '') + c.edge.toFixed(1) + '%</td><td class="' + (c.ev > 0 ? 'ev-pos' : 'ev-neg') + '">' + (c.ev >= 0 ? '+' : '') + c.ev.toFixed(2) + '%</td><td>' + (c.qK > 0 ? c.qK.toFixed(2) + '%' : '—') + '</td>';
-    tbody.appendChild(tr);
-  });
-}
-
-function renderLiveTab() {
-  const grid = document.getElementById('live-ai-grid');
-  const badge = document.getElementById('live-tab-count');
-  if (!grid) return;
-  badge.textContent = GAMES.length + ' partidos';
-  grid.innerHTML = '';
-  GAMES.forEach(g => {
-    const hasScore = g.awayScore !== undefined && g.homeScore !== undefined;
-    const scoreText = hasScore ? (g.away + ' ' + g.awayScore + ' – ' + g.homeScore + ' ' + g.home) : 'Pre-partido';
-    const card = document.createElement('div');
-    card.className = 'prop-card';
-    card.innerHTML =
-      '<h4><span>' + logoBadge(g.awayAbbr, false) + ' ' + g.away + ' @ ' + logoBadge(g.homeAbbr, false) + ' ' + g.home + '</span><span class="pill pill-live">' + g.time + '</span></h4>' +
-      '<div style="font-size:1.05rem;font-weight:800;margin:4px 0;">' + scoreText + '</div>' +
-      '<div style="font-size:.78rem;color:var(--muted);">Spread: <strong>' + g.spread + '</strong> | O/U: <strong>' + g.total + '</strong> | Proy: ' + g.awayProj + '–' + g.homeProj + '</div>' +
-      '<div style="font-size:.8rem;color:var(--mint);margin-top:4px;font-weight:700;">Pick: ' + (g.pHomePct >= g.pAwayPct ? g.home : g.away) + ' (' + Math.max(g.pHomePct, g.pAwayPct) + '%) | ' + g.spread + '</div>' +
-      '<div style="display:flex;justify-content:flex-end;margin-top:6px;"><button class="btn-outline" onclick="openGame(\'' + g.id + '\')">Abrir Análisis &amp; +EV →</button></div>';
-    grid.appendChild(card);
-  });
-}
-
-function calcKelly() {
-  const bank = parseFloat(document.getElementById('k-bank').value) || 0;
-  const odds = parseFloat(document.getElementById('k-odds').value) || 1;
-  const p = (parseFloat(document.getElementById('k-prob').value) || 0) / 100;
-  const frac = parseFloat(document.getElementById('k-frac').value) || 0.25;
-  const q = 1 - p, b = odds - 1;
-  const fullK = b > 0 ? ((b * p - q) / b) : 0;
-  const recK = Math.max(0, fullK * frac);
-  const ev = ((p * b) - q) * 100;
-  document.getElementById('kelly-out').innerHTML =
-    '<strong>Valor Esperado (EV):</strong> <span style="color:' + (ev > 0 ? 'var(--mint)' : 'var(--red)') + '">' + ev.toFixed(2) + '%</span><br>' +
-    '<strong>Stake recomendado (' + frac + 'x Kelly):</strong> <span style="color:#fdba74;font-size:1.1rem;font-weight:800">$' + (bank * recK).toFixed(2) + ' MXN</span> (' + (recK * 100).toFixed(2) + '%)';
-}
-
-async function cargarPartidosNBA(manual) {
-  const badge = document.getElementById('live-status-badge');
-  const btn = document.getElementById('btn-live-sync');
-  if (badge) badge.textContent = 'Actualizando NBA en vivo...';
-  if (btn) btn.disabled = true;
-
-  try {
-    const resp = await fetch('/.netlify/functions/nba', { cache: 'no-store' });
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    const datos = await resp.json();
-    const eventos = datos.events || [];
-    if (!eventos.length) throw new Error('Sin partidos NBA hoy');
-
-    const newGames = [];
-    let rowsHtml = '';
-    let optsHtml = '';
-    let liveCount = 0;
-
-    eventos.forEach(ev => {
-      const comp = (ev.competitions && ev.competitions[0]) || {};
-      const competitors = comp.competitors || [];
-      const homeComp = competitors.find(c => c.homeAway === 'home') || competitors[0] || {};
-      const awayComp = competitors.find(c => c.homeAway === 'away') || competitors[1] || {};
-
-      const awayName = (awayComp.team && (awayComp.team.shortDisplayName || awayComp.team.displayName)) || 'Away';
-      const homeName = (homeComp.team && (homeComp.team.shortDisplayName || homeComp.team.displayName)) || 'Home';
-      const awayAbbr = (awayComp.team && awayComp.team.abbreviation) || awayName.slice(0, 3).toUpperCase();
-      const homeAbbr = (homeComp.team && homeComp.team.abbreviation) || homeName.slice(0, 3).toUpperCase();
-
-      const state = (ev.status && ev.status.type && ev.status.type.state) || 'pre';
-      if (state === 'in') liveCount++;
-      const shortDetail = (ev.status && ev.status.type && ev.status.type.shortDetail) || '';
-      const hasScore = (state === 'in' || state === 'post') && awayComp.score !== undefined && homeComp.score !== undefined;
-      const awayScore = hasScore ? Number(awayComp.score) : undefined;
-      const homeScore = hasScore ? Number(homeComp.score) : undefined;
-
-      let statusText = shortDetail || 'Programado';
-      if (state === 'in') statusText = 'EN VIVO ' + shortDetail;
-      if (hasScore) statusText += ' • ' + awayScore + '-' + homeScore;
-
-      const venue = (comp.venue && comp.venue.fullName) ? comp.venue.fullName : 'Por confirmar';
-      const odd = (comp.odds && comp.odds[0]) || {};
-      const spread = odd.details || 'N/D';
-      const total = (odd.overUnder !== undefined && odd.overUnder !== null) ? Number(odd.overUnder) : 224.5;
-
-      // Extraer el spread numérico real para el equipo visitante (para la proyección y el input de Winpot)
-      let spreadAwayNum = 2.5;
-      let favDiffHome = 1.5; // positivo si gana local, negativo si gana visitante
-      if (odd.details && odd.details !== 'N/D') {
-        const parts = String(odd.details).trim().split(/\s+/);
-        if (parts.length >= 2) {
-          const favAbbr = parts[0].toUpperCase();
-          const num = parseFloat(parts[1]);
-          if (!isNaN(num)) {
-            if (favAbbr === homeAbbr.toUpperCase()) {
-              favDiffHome = Math.abs(num);
-              spreadAwayNum = Math.abs(num);
-            } else if (favAbbr === awayAbbr.toUpperCase()) {
-              favDiffHome = -Math.abs(num);
-              spreadAwayNum = -Math.abs(num);
-            }
-          }
-        }
-      }
-      const half = total / 2;
-      const awayProj = Math.round((half - favDiffHome / 2) * 10) / 10;
-      const homeProj = Math.round((half + favDiffHome / 2) * 10) / 10;
-      const pHomePct = Math.round((normalCdf(favDiffHome / 11.5)) * 100);
-      const pAwayPct = 100 - pHomePct;
-      const id = 'nba-' + ev.id;
-      const pillClass = state === 'in' ? 'pill-live' : (state === 'post' ? 'pill-ok' : 'pill-ev');
-
-      newGames.push({
-        id, time: statusText, away: awayName, home: homeName, awayAbbr, homeAbbr,
-        awayScore, homeScore, venue, spread, spreadAwayNum, total, awayProj, homeProj, pAwayPct, pHomePct
-      });
-
-      rowsHtml += '<tr class="game-row" onclick="openGame(\'' + id + '\')">' +
-        '<td><span class="pill ' + pillClass + '">' + statusText + '</span></td>' +
-        '<td><span class="team-chip">' + logoBadge(awayAbbr, false) + '<strong>' + awayName + '</strong></span> <span style="color:var(--muted);margin:0 4px;">@</span> <span class="team-chip">' + logoBadge(homeAbbr, false) + '<strong>' + homeName + '</strong></span></td>' +
-        '<td style="color:var(--muted);font-size:.82rem">' + venue + '</td>' +
-        '<td>' + spread + '</td><td>' + total + '</td>' +
-        '<td><div style="font-size:.76rem">' + pAwayPct + '% / ' + pHomePct + '%</div><div class="prob-bar"><div class="prob-away" style="width:' + pAwayPct + '%"></div><div class="prob-home" style="width:' + pHomePct + '%"></div></div></td>' +
-        '<td><span class="pill ' + pillClass + '">' + (hasScore ? ('VIVO ' + awayScore + '-' + homeScore) : spread) + '</span></td>' +
-        '<td><button type="button" class="btn-outline" onclick="event.stopPropagation();openGame(\'' + id + '\')">Ver →</button></td>' +
-      '</tr>';
-      optsHtml += '<option value="' + id + '">' + statusText + ' — ' + awayName + ' @ ' + homeName + '</option>';
-    });
-
-    const prevSelectedId = currentGame ? currentGame.id : (document.getElementById('game-select') ? document.getElementById('game-select').value : null);
-    GAMES = newGames;
-    document.getElementById('dashboard-tbody').innerHTML = rowsHtml;
-    const selEl = document.getElementById('game-select');
-    if (selEl) {
-      selEl.innerHTML = optsHtml;
-      if (prevSelectedId && GAMES.some(g => g.id === prevSelectedId)) {
-        selEl.value = prevSelectedId;
-        currentGame = GAMES.find(g => g.id === prevSelectedId);
-      } else {
-        currentGame = GAMES[0];
-        if (currentGame) selEl.value = currentGame.id;
-      }
-    }
-    document.getElementById('kpi-total-games').textContent = newGames.length + ' partidos';
-    document.getElementById('kpi-live-games').textContent = liveCount + ' en vivo';
-    renderLiveTab();
-    // Si está abierta la pestaña de análisis de partido, actualiza líneas y marcador en vivo al instante
-    const gameTab = document.getElementById('tab-game');
-    if (gameTab && !gameTab.classList.contains('hidden')) {
-      renderGameView();
-    }
-
-    const now = new Date();
-    badge.textContent = 'En vivo NBA • ' + newGames.length + ' partidos (' + String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0') + ')';
-  } catch (err) {
-    badge.textContent = 'Proxy NBA no detectado';
-    if (manual) alert('No se pudo leer /.netlify/functions/nba (' + err.message + '). Verifica que nba.js esté en netlify/functions/nba.js.');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-
-const NBA_PROPS = [
-  // DEN
-  { player:'Nikola Jokić', team:'DEN', cat:'PTS', label:'Puntos', avg:29.8, line:28.5, proj:31.2, side:'Más', odds:1.88, prob:58, note:'Domina la pintura; alto uso ofensivo.' },
-  { player:'Nikola Jokić', team:'DEN', cat:'REB', label:'Rebotes', avg:12.6, line:12.5, proj:13.4, side:'Más', odds:1.90, prob:56, note:'Controla el rebote defensivo.' },
-  { player:'Nikola Jokić', team:'DEN', cat:'AST', label:'Asistencias', avg:10.2, line:9.5, proj:10.8, side:'Más', odds:1.85, prob:59, note:'Eje creativo desde el poste alto.' },
-  { player:'Nikola Jokić', team:'DEN', cat:'TD', label:'Triple-Doble', avg:0.52, line:0.5, proj:0.58, side:'Más (Sí)', odds:1.85, prob:58, note:'Alta frecuencia de TD contra equipos de ritmo alto.' },
-  { player:'Jamal Murray', team:'DEN', cat:'PTS', label:'Puntos', avg:21.4, line:20.5, proj:22.1, side:'Más', odds:1.91, prob:55, note:'Volumen de tiros en pick & roll con Jokić.' },
-  // LAL
-  { player:'LeBron James', team:'LAL', cat:'PTS', label:'Puntos', avg:23.8, line:24.5, proj:22.9, side:'Menos', odds:1.91, prob:54, note:'Gestiona minutos y cede balón en transición.' },
-  { player:'LeBron James', team:'LAL', cat:'AST', label:'Asistencias', avg:8.9, line:8.5, proj:9.4, side:'Más', odds:1.88, prob:57, note:'Generador primario en media cancha.' },
-  { player:'LeBron James', team:'LAL', cat:'TD', label:'Triple-Doble', avg:0.28, line:0.5, proj:0.32, side:'Sí (Valor)', odds:3.40, prob:32, note:'Opción de cuota alta si el partido va cerrado.' },
-  { player:'Anthony Davis', team:'LAL', cat:'PTS', label:'Puntos', avg:27.2, line:26.5, proj:28.5, side:'Más', odds:1.90, prob:57, note:'Referencia interior y línea de tiros libres.' },
-  { player:'Anthony Davis', team:'LAL', cat:'REB', label:'Rebotes', avg:11.8, line:11.5, proj:12.4, side:'Más', odds:1.87, prob:58, note:'Muy activo en el tablero ofensivo.' },
-  { player:'Anthony Davis', team:'LAL', cat:'DD', label:'Doble-Doble', avg:0.78, line:0.5, proj:0.82, side:'Más (Sí)', odds:1.30, prob:82, note:'Base sólida para parlay / Bet Builder.' },
-  // BOS
-  { player:'Jayson Tatum', team:'BOS', cat:'PTS', label:'Puntos', avg:28.1, line:27.5, proj:29.3, side:'Más', odds:1.90, prob:57, note:'Alto volumen de triples y penetraciones.' },
-  { player:'Jayson Tatum', team:'BOS', cat:'REB', label:'Rebotes', avg:8.6, line:8.5, proj:8.2, side:'Menos', odds:1.91, prob:53, note:'Reparte rebotes con Porziņģis/Horford.' },
-  { player:'Jaylen Brown', team:'BOS', cat:'PTS', label:'Puntos', avg:24.5, line:23.5, proj:25.1, side:'Más', odds:1.89, prob:56, note:'Agresivo en el primer y tercer cuarto.' },
-  // MIL
-  { player:'Giannis Antetokounmpo', team:'MIL', cat:'PTS', label:'Puntos', avg:31.2, line:30.5, proj:32.4, side:'Más', odds:1.90, prob:57, note:'Imparable en transición y pintura.' },
-  { player:'Giannis Antetokounmpo', team:'MIL', cat:'REB', label:'Rebotes', avg:11.9, line:11.5, proj:12.3, side:'Más', odds:1.87, prob:56, note:'Consistencia alta de rebotes defensivos.' },
-  { player:'Giannis Antetokounmpo', team:'MIL', cat:'DD', label:'Doble-Doble', avg:0.84, line:0.5, proj:0.86, side:'Más (Sí)', odds:1.22, prob:86, note:'Casi automático en partidos competitivos.' },
-  { player:'Damian Lillard', team:'MIL', cat:'AST', label:'Asistencias', avg:7.1, line:6.5, proj:7.6, side:'Más', odds:1.88, prob:57, note:'Beneficiado por descargas hacia Giannis.' },
-  // DAL
-  { player:'Luka Dončić', team:'DAL', cat:'PTS', label:'Puntos', avg:29.4, line:29.5, proj:30.8, side:'Más', odds:1.91, prob:56, note:'Uso ofensivo muy elevado en cierres.' },
-  { player:'Luka Dončić', team:'DAL', cat:'AST', label:'Asistencias', avg:8.6, line:8.5, proj:9.2, side:'Más', odds:1.88, prob:57, note:'Encuentra tiradores en las esquinas.' },
-  { player:'Luka Dončić', team:'DAL', cat:'TD', label:'Triple-Doble', avg:0.35, line:0.5, proj:0.40, side:'Sí (Valor)', odds:2.85, prob:40, note:'Buen valor si rebasa 35 minutos.' },
-  // OKC
-  { player:'Shai Gilgeous-Alexander', team:'OKC', cat:'PTS', label:'Puntos', avg:30.6, line:30.5, proj:31.5, side:'Más', odds:1.90, prob:56, note:'Anotador más constante en media distancia.' },
-  { player:'Shai Gilgeous-Alexander', team:'OKC', cat:'AST', label:'Asistencias', avg:6.4, line:6.5, proj:5.9, side:'Menos', odds:1.91, prob:54, note:'Jalen Williams asume parte de la creación.' },
-  // PHX
-  { player:'Kevin Durant', team:'PHX', cat:'PTS', label:'Puntos', avg:27.4, line:26.5, proj:28.2, side:'Más', odds:1.89, prob:57, note:'Eficiencia élite en tiros contestados.' },
-  { player:'Devin Booker', team:'PHX', cat:'AST', label:'Asistencias', avg:6.8, line:6.5, proj:7.2, side:'Más', odds:1.90, prob:55, note:'Más volumen como organizador secundario.' },
-  // GSW
-  { player:'Stephen Curry', team:'GSW', cat:'PTS', label:'Puntos', avg:24.9, line:25.5, proj:26.4, side:'Más', odds:1.91, prob:55, note:'Sube su producción ante defensas blandas en el perímetro.' },
-  { player:'Draymond Green', team:'GSW', cat:'AST', label:'Asistencias', avg:6.1, line:5.5, proj:6.6, side:'Más', odds:1.87, prob:57, note:'Distribuidor principal desde el drible.' },
-  // NYK
-  { player:'Jalen Brunson', team:'NYK', cat:'PTS', label:'Puntos', avg:26.5, line:25.5, proj:27.8, side:'Más', odds:1.90, prob:57, note:'Volumen garantizado en el clutch.' },
-  { player:'Karl-Anthony Towns', team:'NYK', cat:'REB', label:'Rebotes', avg:12.4, line:11.5, proj:13.0, side:'Más', odds:1.88, prob:58, note:'Dominante en el tablero esta campaña.' },
-  { player:'Karl-Anthony Towns', team:'NYK', cat:'DD', label:'Doble-Doble', avg:0.80, line:0.5, proj:0.83, side:'Más (Sí)', odds:1.25, prob:83, note:'Muy seguro para combinar.' },
-  // SAC
-  { player:'Domantas Sabonis', team:'SAC', cat:'REB', label:'Rebotes', avg:13.5, line:12.5, proj:14.1, side:'Más', odds:1.88, prob:59, note:'Líder reboteador constante.' },
-  { player:'Domantas Sabonis', team:'SAC', cat:'DD', label:'Doble-Doble', avg:0.88, line:0.5, proj:0.90, side:'Más (Sí)', odds:1.18, prob:90, note:'El doble-doble más sólido de la liga.' },
-  { player:'Domantas Sabonis', team:'SAC', cat:'TD', label:'Triple-Doble', avg:0.32, line:0.5, proj:0.36, side:'Sí (Valor)', odds:3.10, prob:36, note:'Cuando suma 7+ asistencias en 3 cuartos suele caer.' },
-  // MIN
-  { player:'Anthony Edwards', team:'MIN', cat:'PTS', label:'Puntos', avg:27.9, line:27.5, proj:29.0, side:'Más', odds:1.90, prob:56, note:'Alto volumen de intentos por juego.' },
-  { player:'Rudy Gobert', team:'MIN', cat:'REB', label:'Rebotes', avg:11.2, line:11.5, proj:10.6, side:'Menos', odds:1.91, prob:54, note:'Rival abre la cancha y reduce sus rebotes.' },
-  { player:'Rudy Gobert', team:'MIN', cat:'DD', label:'Doble-Doble', avg:0.65, line:0.5, proj:0.68, side:'Más (Sí)', odds:1.52, prob:68, note:'Depende de sus puntos en alley-oops.' },
-  // CLE
-  { player:'Donovan Mitchell', team:'CLE', cat:'PTS', label:'Puntos', avg:24.8, line:24.5, proj:25.7, side:'Más', odds:1.90, prob:55, note:'Primera opción en tiros clave.' },
-  { player:'Evan Mobley', team:'CLE', cat:'DD', label:'Doble-Doble', avg:0.58, line:0.5, proj:0.62, side:'Más (Sí)', odds:1.68, prob:62, note:'Mayor protagonismo en la pintura.' },
-  // SAS
-  { player:'Victor Wembanyama', team:'SAS', cat:'PTS', label:'Puntos', avg:24.6, line:23.5, proj:25.8, side:'Más', odds:1.89, prob:57, note:'Mismatches constantes dentro y fuera.' },
-  { player:'Victor Wembanyama', team:'SAS', cat:'REB', label:'Rebotes', avg:10.8, line:10.5, proj:11.4, side:'Más', odds:1.88, prob:57, note:'Envergadura dominante en ambos tableros.' },
-  { player:'Victor Wembanyama', team:'SAS', cat:'DD', label:'Doble-Doble', avg:0.70, line:0.5, proj:0.74, side:'Más (Sí)', odds:1.38, prob:74, note:'Alta probabilidad si evita faltas tempranas.' },
-  // PHI
-  { player:'Joel Embiid', team:'PHI', cat:'PTS', label:'Puntos', avg:28.5, line:27.5, proj:29.6, side:'Más', odds:1.90, prob:56, note:'Dependiente de su estatus de minutos.' },
-  { player:'Tyrese Maxey', team:'PHI', cat:'PTS', label:'Puntos', avg:25.9, line:25.5, proj:27.1, side:'Más', odds:1.89, prob:56, note:'Rápido en transición y alto volumen.' },
-  // MIA
-  { player:'Bam Adebayo', team:'MIA', cat:'DD', label:'Doble-Doble', avg:0.62, line:0.5, proj:0.66, side:'Más (Sí)', odds:1.58, prob:66, note:'Pilar en rebotes de Miami.' },
-  { player:'Tyler Herro', team:'MIA', cat:'PTS', label:'Puntos', avg:23.4, line:22.5, proj:24.2, side:'Más', odds:1.90, prob:55, note:'Mayor carga anotadora en perímetro.' }
-];
-
-function makeNBAPropCard(p) {
-  const ev = ((p.prob / 100) * p.odds - 1) * 100;
-  const isOver = p.side.indexOf('Más') !== -1 || p.side.indexOf('Sí') !== -1;
-  const pillCls = isOver ? 'pill-ev' : 'pill-live';
-  const card = document.createElement('div');
-  card.className = 'prop-card';
-  const avgText = (p.cat === 'DD' || p.cat === 'TD') ? (Math.round(p.avg * 100) + '% de juegos') : p.avg;
-  const projText = (p.cat === 'DD' || p.cat === 'TD') ? (Math.round(p.proj * 100) + '% prob.') : p.proj;
-  card.innerHTML =
-    '<h4><span>' + p.player + ' (' + p.team + ')</span><span class="pill ' + pillCls + '">' + p.cat + ' • ' + p.side + '</span></h4>' +
-    '<div style="font-size:.86rem;margin-top:2px;"><strong>' + p.label + ' — Línea: ' + p.line + '</strong></div>' +
-    '<div style="font-size:.8rem;color:var(--muted);">Prom. por partido: <strong style="color:var(--text);">' + avgText + '</strong> &nbsp;|&nbsp; Proyección: <strong style="color:#fdba74;">' + projText + '</strong></div>' +
-    '<p style="font-size:.78rem;color:var(--muted);line-height:1.4;">' + p.note + '</p>' +
-    '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:6px;font-size:.78rem;">' +
-      '<span>Prob: <strong>' + p.prob + '%</strong> | Cuota: <strong>' + p.odds.toFixed(2) + '</strong></span>' +
-      '<span class="' + (ev >= 0 ? 'ev-pos' : 'ev-neg') + '">EV ' + (ev >= 0 ? '+' : '') + ev.toFixed(1) + '%</span>' +
-    '</div>';
-  return card;
-}
-
-function renderGameProps() {
-  const grid = document.getElementById('gv-props-grid');
-  if (!grid || !currentGame) return;
-  const cat = document.getElementById('gv-prop-cat') ? document.getElementById('gv-prop-cat').value : 'ALL';
-  const teams = [currentGame.awayAbbr, currentGame.homeAbbr];
-  const filtered = NBA_PROPS.filter(p => teams.indexOf(p.team) !== -1 && (cat === 'ALL' || p.cat === cat));
-  grid.innerHTML = '';
-  if (!filtered.length) {
-    grid.innerHTML = '<div class="prop-card"><p style="color:var(--muted);font-size:.84rem;">No hay jugadores precargados para ' + teams.join(' vs ') + ' todavía. Usa la pestaña <strong>Props &amp; Jugadores</strong> para consultar toda la liga.</p></div>';
-    return;
-  }
-  filtered.forEach(p => grid.appendChild(makeNBAPropCard(p)));
-}
-
-function renderAllProps() {
-  const grid = document.getElementById('all-props-grid');
-  if (!grid) return;
-  const q = (document.getElementById('prop-search').value || '').toLowerCase();
-  const cat = document.getElementById('prop-cat').value;
-  grid.innerHTML = '';
-  NBA_PROPS.filter(p => (cat === 'ALL' || p.cat === cat) && (!q || p.player.toLowerCase().includes(q) || p.team.toLowerCase().includes(q) || p.label.toLowerCase().includes(q)))
-    .forEach(p => grid.appendChild(makeNBAPropCard(p)));
-}
-
-renderAllProps();
 setInterval(() => { if (!document.hidden) cargarPartidosNBA(false); }, 60000);
 calcKelly();
 cargarPartidosNBA(false);
