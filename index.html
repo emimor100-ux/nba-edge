@@ -128,6 +128,7 @@
   <button class="active" onclick="showTab('dashboard', this)">Dashboard</button>
   <button onclick="showTab('live', this)">🔴 En Vivo (IA)</button>
   <button onclick="showTab('game', this)">Análisis de Partido &amp; Monte Carlo</button>
+  <button onclick="showTab('props', this)">Props &amp; Jugadores</button>
   <button onclick="showTab('bankroll', this)">Bankroll &amp; Kelly</button>
 </nav>
 
@@ -269,6 +270,48 @@
         </table>
       </div>
     </div>
+    <div class="card">
+      <div class="section-title">
+        <span>👤 Jugadores &amp; Proyecciones en este Partido (PTS, REB, AST, DD, TD)</span>
+        <span class="pill pill-ok">Promedios &amp; Más/Menos</span>
+      </div>
+      <div class="controls">
+        <select id="gv-prop-cat" onchange="renderGameProps()">
+          <option value="ALL">Todas las categorías</option>
+          <option value="PTS">Puntos (PTS)</option>
+          <option value="REB">Rebotes (REB)</option>
+          <option value="AST">Asistencias (AST)</option>
+          <option value="DD">Doble-Doble (DD)</option>
+          <option value="TD">Triple-Doble (TD)</option>
+        </select>
+      </div>
+      <div class="prop-grid" id="gv-props-grid"></div>
+    </div>
+  </section>
+
+  <!-- PROPS & JUGADORES -->
+  <section id="tab-props" class="hidden">
+    <div class="card">
+      <div class="section-title">
+        <span>👤 Props &amp; Proyecciones NBA — Puntos, Rebotes, Asistencias, Doble-Doble y Triple-Doble</span>
+        <span class="pill pill-live">Base de jugadores clave</span>
+      </div>
+      <p style="font-size:.86rem;color:var(--muted);line-height:1.5;margin-bottom:12px;">
+        Compara el <strong>promedio por partido</strong> de cada jugador contra la línea y la proyección del modelo para saber si conviene ir <strong>Más (Over)</strong> o <strong>Menos (Under)</strong> en puntos, rebotes, asistencias, dobles-dobles y triples-dobles.
+      </p>
+      <div class="controls">
+        <input type="text" id="prop-search" placeholder="Buscar jugador o equipo (ej. Jokic, LAL)..." oninput="renderAllProps()" style="min-width:240px;">
+        <select id="prop-cat" onchange="renderAllProps()">
+          <option value="ALL">Todas las categorías</option>
+          <option value="PTS">Puntos (PTS)</option>
+          <option value="REB">Rebotes (REB)</option>
+          <option value="AST">Asistencias (AST)</option>
+          <option value="DD">Doble-Doble (DD)</option>
+          <option value="TD">Triple-Doble (TD)</option>
+        </select>
+      </div>
+      <div class="prop-grid" id="all-props-grid"></div>
+    </div>
   </section>
 
   <!-- BANKROLL -->
@@ -307,6 +350,7 @@ function showTab(name, btn) {
   if (btn) btn.classList.add('active');
   if (name === 'game') renderGameView();
   if (name === 'live') renderLiveTab();
+  if (name === 'props') renderAllProps();
   try { window.scrollTo(0, 0); } catch (e) {}
 }
 
@@ -406,6 +450,7 @@ function renderGameView() {
 
   runMonteCarlo();
   calcMarketEdges();
+  renderGameProps();
 }
 
 function runMonteCarlo() {
@@ -623,6 +668,115 @@ async function cargarPartidosNBA(manual) {
   }
 }
 
+
+const NBA_PROPS = [
+  // DEN
+  { player:'Nikola Jokić', team:'DEN', cat:'PTS', label:'Puntos', avg:29.8, line:28.5, proj:31.2, side:'Más', odds:1.88, prob:58, note:'Domina la pintura; alto uso ofensivo.' },
+  { player:'Nikola Jokić', team:'DEN', cat:'REB', label:'Rebotes', avg:12.6, line:12.5, proj:13.4, side:'Más', odds:1.90, prob:56, note:'Controla el rebote defensivo.' },
+  { player:'Nikola Jokić', team:'DEN', cat:'AST', label:'Asistencias', avg:10.2, line:9.5, proj:10.8, side:'Más', odds:1.85, prob:59, note:'Eje creativo desde el poste alto.' },
+  { player:'Nikola Jokić', team:'DEN', cat:'TD', label:'Triple-Doble', avg:0.52, line:0.5, proj:0.58, side:'Más (Sí)', odds:1.85, prob:58, note:'Alta frecuencia de TD contra equipos de ritmo alto.' },
+  { player:'Jamal Murray', team:'DEN', cat:'PTS', label:'Puntos', avg:21.4, line:20.5, proj:22.1, side:'Más', odds:1.91, prob:55, note:'Volumen de tiros en pick & roll con Jokić.' },
+  // LAL
+  { player:'LeBron James', team:'LAL', cat:'PTS', label:'Puntos', avg:23.8, line:24.5, proj:22.9, side:'Menos', odds:1.91, prob:54, note:'Gestiona minutos y cede balón en transición.' },
+  { player:'LeBron James', team:'LAL', cat:'AST', label:'Asistencias', avg:8.9, line:8.5, proj:9.4, side:'Más', odds:1.88, prob:57, note:'Generador primario en media cancha.' },
+  { player:'LeBron James', team:'LAL', cat:'TD', label:'Triple-Doble', avg:0.28, line:0.5, proj:0.32, side:'Sí (Valor)', odds:3.40, prob:32, note:'Opción de cuota alta si el partido va cerrado.' },
+  { player:'Anthony Davis', team:'LAL', cat:'PTS', label:'Puntos', avg:27.2, line:26.5, proj:28.5, side:'Más', odds:1.90, prob:57, note:'Referencia interior y línea de tiros libres.' },
+  { player:'Anthony Davis', team:'LAL', cat:'REB', label:'Rebotes', avg:11.8, line:11.5, proj:12.4, side:'Más', odds:1.87, prob:58, note:'Muy activo en el tablero ofensivo.' },
+  { player:'Anthony Davis', team:'LAL', cat:'DD', label:'Doble-Doble', avg:0.78, line:0.5, proj:0.82, side:'Más (Sí)', odds:1.30, prob:82, note:'Base sólida para parlay / Bet Builder.' },
+  // BOS
+  { player:'Jayson Tatum', team:'BOS', cat:'PTS', label:'Puntos', avg:28.1, line:27.5, proj:29.3, side:'Más', odds:1.90, prob:57, note:'Alto volumen de triples y penetraciones.' },
+  { player:'Jayson Tatum', team:'BOS', cat:'REB', label:'Rebotes', avg:8.6, line:8.5, proj:8.2, side:'Menos', odds:1.91, prob:53, note:'Reparte rebotes con Porziņģis/Horford.' },
+  { player:'Jaylen Brown', team:'BOS', cat:'PTS', label:'Puntos', avg:24.5, line:23.5, proj:25.1, side:'Más', odds:1.89, prob:56, note:'Agresivo en el primer y tercer cuarto.' },
+  // MIL
+  { player:'Giannis Antetokounmpo', team:'MIL', cat:'PTS', label:'Puntos', avg:31.2, line:30.5, proj:32.4, side:'Más', odds:1.90, prob:57, note:'Imparable en transición y pintura.' },
+  { player:'Giannis Antetokounmpo', team:'MIL', cat:'REB', label:'Rebotes', avg:11.9, line:11.5, proj:12.3, side:'Más', odds:1.87, prob:56, note:'Consistencia alta de rebotes defensivos.' },
+  { player:'Giannis Antetokounmpo', team:'MIL', cat:'DD', label:'Doble-Doble', avg:0.84, line:0.5, proj:0.86, side:'Más (Sí)', odds:1.22, prob:86, note:'Casi automático en partidos competitivos.' },
+  { player:'Damian Lillard', team:'MIL', cat:'AST', label:'Asistencias', avg:7.1, line:6.5, proj:7.6, side:'Más', odds:1.88, prob:57, note:'Beneficiado por descargas hacia Giannis.' },
+  // DAL
+  { player:'Luka Dončić', team:'DAL', cat:'PTS', label:'Puntos', avg:29.4, line:29.5, proj:30.8, side:'Más', odds:1.91, prob:56, note:'Uso ofensivo muy elevado en cierres.' },
+  { player:'Luka Dončić', team:'DAL', cat:'AST', label:'Asistencias', avg:8.6, line:8.5, proj:9.2, side:'Más', odds:1.88, prob:57, note:'Encuentra tiradores en las esquinas.' },
+  { player:'Luka Dončić', team:'DAL', cat:'TD', label:'Triple-Doble', avg:0.35, line:0.5, proj:0.40, side:'Sí (Valor)', odds:2.85, prob:40, note:'Buen valor si rebasa 35 minutos.' },
+  // OKC
+  { player:'Shai Gilgeous-Alexander', team:'OKC', cat:'PTS', label:'Puntos', avg:30.6, line:30.5, proj:31.5, side:'Más', odds:1.90, prob:56, note:'Anotador más constante en media distancia.' },
+  { player:'Shai Gilgeous-Alexander', team:'OKC', cat:'AST', label:'Asistencias', avg:6.4, line:6.5, proj:5.9, side:'Menos', odds:1.91, prob:54, note:'Jalen Williams asume parte de la creación.' },
+  // PHX
+  { player:'Kevin Durant', team:'PHX', cat:'PTS', label:'Puntos', avg:27.4, line:26.5, proj:28.2, side:'Más', odds:1.89, prob:57, note:'Eficiencia élite en tiros contestados.' },
+  { player:'Devin Booker', team:'PHX', cat:'AST', label:'Asistencias', avg:6.8, line:6.5, proj:7.2, side:'Más', odds:1.90, prob:55, note:'Más volumen como organizador secundario.' },
+  // GSW
+  { player:'Stephen Curry', team:'GSW', cat:'PTS', label:'Puntos', avg:24.9, line:25.5, proj:26.4, side:'Más', odds:1.91, prob:55, note:'Sube su producción ante defensas blandas en el perímetro.' },
+  { player:'Draymond Green', team:'GSW', cat:'AST', label:'Asistencias', avg:6.1, line:5.5, proj:6.6, side:'Más', odds:1.87, prob:57, note:'Distribuidor principal desde el drible.' },
+  // NYK
+  { player:'Jalen Brunson', team:'NYK', cat:'PTS', label:'Puntos', avg:26.5, line:25.5, proj:27.8, side:'Más', odds:1.90, prob:57, note:'Volumen garantizado en el clutch.' },
+  { player:'Karl-Anthony Towns', team:'NYK', cat:'REB', label:'Rebotes', avg:12.4, line:11.5, proj:13.0, side:'Más', odds:1.88, prob:58, note:'Dominante en el tablero esta campaña.' },
+  { player:'Karl-Anthony Towns', team:'NYK', cat:'DD', label:'Doble-Doble', avg:0.80, line:0.5, proj:0.83, side:'Más (Sí)', odds:1.25, prob:83, note:'Muy seguro para combinar.' },
+  // SAC
+  { player:'Domantas Sabonis', team:'SAC', cat:'REB', label:'Rebotes', avg:13.5, line:12.5, proj:14.1, side:'Más', odds:1.88, prob:59, note:'Líder reboteador constante.' },
+  { player:'Domantas Sabonis', team:'SAC', cat:'DD', label:'Doble-Doble', avg:0.88, line:0.5, proj:0.90, side:'Más (Sí)', odds:1.18, prob:90, note:'El doble-doble más sólido de la liga.' },
+  { player:'Domantas Sabonis', team:'SAC', cat:'TD', label:'Triple-Doble', avg:0.32, line:0.5, proj:0.36, side:'Sí (Valor)', odds:3.10, prob:36, note:'Cuando suma 7+ asistencias en 3 cuartos suele caer.' },
+  // MIN
+  { player:'Anthony Edwards', team:'MIN', cat:'PTS', label:'Puntos', avg:27.9, line:27.5, proj:29.0, side:'Más', odds:1.90, prob:56, note:'Alto volumen de intentos por juego.' },
+  { player:'Rudy Gobert', team:'MIN', cat:'REB', label:'Rebotes', avg:11.2, line:11.5, proj:10.6, side:'Menos', odds:1.91, prob:54, note:'Rival abre la cancha y reduce sus rebotes.' },
+  { player:'Rudy Gobert', team:'MIN', cat:'DD', label:'Doble-Doble', avg:0.65, line:0.5, proj:0.68, side:'Más (Sí)', odds:1.52, prob:68, note:'Depende de sus puntos en alley-oops.' },
+  // CLE
+  { player:'Donovan Mitchell', team:'CLE', cat:'PTS', label:'Puntos', avg:24.8, line:24.5, proj:25.7, side:'Más', odds:1.90, prob:55, note:'Primera opción en tiros clave.' },
+  { player:'Evan Mobley', team:'CLE', cat:'DD', label:'Doble-Doble', avg:0.58, line:0.5, proj:0.62, side:'Más (Sí)', odds:1.68, prob:62, note:'Mayor protagonismo en la pintura.' },
+  // SAS
+  { player:'Victor Wembanyama', team:'SAS', cat:'PTS', label:'Puntos', avg:24.6, line:23.5, proj:25.8, side:'Más', odds:1.89, prob:57, note:'Mismatches constantes dentro y fuera.' },
+  { player:'Victor Wembanyama', team:'SAS', cat:'REB', label:'Rebotes', avg:10.8, line:10.5, proj:11.4, side:'Más', odds:1.88, prob:57, note:'Envergadura dominante en ambos tableros.' },
+  { player:'Victor Wembanyama', team:'SAS', cat:'DD', label:'Doble-Doble', avg:0.70, line:0.5, proj:0.74, side:'Más (Sí)', odds:1.38, prob:74, note:'Alta probabilidad si evita faltas tempranas.' },
+  // PHI
+  { player:'Joel Embiid', team:'PHI', cat:'PTS', label:'Puntos', avg:28.5, line:27.5, proj:29.6, side:'Más', odds:1.90, prob:56, note:'Dependiente de su estatus de minutos.' },
+  { player:'Tyrese Maxey', team:'PHI', cat:'PTS', label:'Puntos', avg:25.9, line:25.5, proj:27.1, side:'Más', odds:1.89, prob:56, note:'Rápido en transición y alto volumen.' },
+  // MIA
+  { player:'Bam Adebayo', team:'MIA', cat:'DD', label:'Doble-Doble', avg:0.62, line:0.5, proj:0.66, side:'Más (Sí)', odds:1.58, prob:66, note:'Pilar en rebotes de Miami.' },
+  { player:'Tyler Herro', team:'MIA', cat:'PTS', label:'Puntos', avg:23.4, line:22.5, proj:24.2, side:'Más', odds:1.90, prob:55, note:'Mayor carga anotadora en perímetro.' }
+];
+
+function makeNBAPropCard(p) {
+  const ev = ((p.prob / 100) * p.odds - 1) * 100;
+  const isOver = p.side.indexOf('Más') !== -1 || p.side.indexOf('Sí') !== -1;
+  const pillCls = isOver ? 'pill-ev' : 'pill-live';
+  const card = document.createElement('div');
+  card.className = 'prop-card';
+  const avgText = (p.cat === 'DD' || p.cat === 'TD') ? (Math.round(p.avg * 100) + '% de juegos') : p.avg;
+  const projText = (p.cat === 'DD' || p.cat === 'TD') ? (Math.round(p.proj * 100) + '% prob.') : p.proj;
+  card.innerHTML =
+    '<h4><span>' + p.player + ' (' + p.team + ')</span><span class="pill ' + pillCls + '">' + p.cat + ' • ' + p.side + '</span></h4>' +
+    '<div style="font-size:.86rem;margin-top:2px;"><strong>' + p.label + ' — Línea: ' + p.line + '</strong></div>' +
+    '<div style="font-size:.8rem;color:var(--muted);">Prom. por partido: <strong style="color:var(--text);">' + avgText + '</strong> &nbsp;|&nbsp; Proyección: <strong style="color:#fdba74;">' + projText + '</strong></div>' +
+    '<p style="font-size:.78rem;color:var(--muted);line-height:1.4;">' + p.note + '</p>' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:6px;font-size:.78rem;">' +
+      '<span>Prob: <strong>' + p.prob + '%</strong> | Cuota: <strong>' + p.odds.toFixed(2) + '</strong></span>' +
+      '<span class="' + (ev >= 0 ? 'ev-pos' : 'ev-neg') + '">EV ' + (ev >= 0 ? '+' : '') + ev.toFixed(1) + '%</span>' +
+    '</div>';
+  return card;
+}
+
+function renderGameProps() {
+  const grid = document.getElementById('gv-props-grid');
+  if (!grid || !currentGame) return;
+  const cat = document.getElementById('gv-prop-cat') ? document.getElementById('gv-prop-cat').value : 'ALL';
+  const teams = [currentGame.awayAbbr, currentGame.homeAbbr];
+  const filtered = NBA_PROPS.filter(p => teams.indexOf(p.team) !== -1 && (cat === 'ALL' || p.cat === cat));
+  grid.innerHTML = '';
+  if (!filtered.length) {
+    grid.innerHTML = '<div class="prop-card"><p style="color:var(--muted);font-size:.84rem;">No hay jugadores precargados para ' + teams.join(' vs ') + ' todavía. Usa la pestaña <strong>Props &amp; Jugadores</strong> para consultar toda la liga.</p></div>';
+    return;
+  }
+  filtered.forEach(p => grid.appendChild(makeNBAPropCard(p)));
+}
+
+function renderAllProps() {
+  const grid = document.getElementById('all-props-grid');
+  if (!grid) return;
+  const q = (document.getElementById('prop-search').value || '').toLowerCase();
+  const cat = document.getElementById('prop-cat').value;
+  grid.innerHTML = '';
+  NBA_PROPS.filter(p => (cat === 'ALL' || p.cat === cat) && (!q || p.player.toLowerCase().includes(q) || p.team.toLowerCase().includes(q) || p.label.toLowerCase().includes(q)))
+    .forEach(p => grid.appendChild(makeNBAPropCard(p)));
+}
+
+renderAllProps();
 setInterval(() => { if (!document.hidden) cargarPartidosNBA(false); }, 60000);
 calcKelly();
 cargarPartidosNBA(false);
