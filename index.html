@@ -245,7 +245,7 @@
 
     <div class="card">
       <div class="section-title">
-        <span>💰 Calculadora de Cuotas Reales &amp; Mejor Oportunidad (+EV)</span>
+        <span>💰 Calculadora de Cuotas Winpot &amp; Mejor Oportunidad (+EV)</span>
         <button type="button" class="btn" onclick="calcMarketEdges()">⚡ Calcular Mejor Oportunidad</button>
       </div>
       <div class="odds-grid">
@@ -258,7 +258,7 @@
         <div class="odds-field"><label>Cuota Over</label><input type="text" id="in-over-odds" value="1.91" oninput="calcMarketEdges()"></div>
         <div class="odds-field"><label>Cuota Under</label><input type="text" id="in-under-odds" value="1.91" oninput="calcMarketEdges()"></div>
       </div>
-      <div id="best-opportunity-banner" class="best-opp-box">Ingresa tus cuotas de Playdoit/casa de apuestas arriba para rankear el valor esperado (+EV).</div>
+      <div id="best-opportunity-banner" class="best-opp-box">Ingresa tus cuotas de <strong>Winpot</strong> arriba para rankear el valor esperado (+EV). Las líneas de Spread y Total se actualizan cada 60s.</div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -357,6 +357,8 @@ function showTab(name, btn) {
 function openGame(gameId) {
   const sel = document.getElementById('game-select');
   if (sel) sel.value = gameId;
+  const found = GAMES.find(g => g.id === gameId);
+  if (found) currentGame = found;
   showTab('game', document.querySelectorAll('nav button')[2] || null);
 }
 
@@ -447,6 +449,7 @@ function renderGameView() {
   document.getElementById('lbl-spread-away').textContent = 'Cuota ' + currentGame.away;
   document.getElementById('lbl-spread-home').textContent = 'Cuota ' + currentGame.home;
   document.getElementById('in-total-line').value = currentGame.total;
+  if (currentGame.spreadAwayNum !== undefined) document.getElementById('in-spread-line').value = currentGame.spreadAwayNum;
 
   runMonteCarlo();
   calcMarketEdges();
@@ -563,6 +566,7 @@ function renderLiveTab() {
       '<h4><span>' + logoBadge(g.awayAbbr, false) + ' ' + g.away + ' @ ' + logoBadge(g.homeAbbr, false) + ' ' + g.home + '</span><span class="pill pill-live">' + g.time + '</span></h4>' +
       '<div style="font-size:1.05rem;font-weight:800;margin:4px 0;">' + scoreText + '</div>' +
       '<div style="font-size:.78rem;color:var(--muted);">Spread: <strong>' + g.spread + '</strong> | O/U: <strong>' + g.total + '</strong> | Proy: ' + g.awayProj + '–' + g.homeProj + '</div>' +
+      '<div style="font-size:.8rem;color:var(--mint);margin-top:4px;font-weight:700;">Pick: ' + (g.pHomePct >= g.pAwayPct ? g.home : g.away) + ' (' + Math.max(g.pHomePct, g.pAwayPct) + '%) | ' + g.spread + '</div>' +
       '<div style="display:flex;justify-content:flex-end;margin-top:6px;"><button class="btn-outline" onclick="openGame(\'' + g.id + '\')">Abrir Análisis &amp; +EV →</button></div>';
     grid.appendChild(card);
   });
@@ -627,15 +631,36 @@ async function cargarPartidosNBA(manual) {
       const spread = odd.details || 'N/D';
       const total = (odd.overUnder !== undefined && odd.overUnder !== null) ? Number(odd.overUnder) : 224.5;
 
+      // Extraer el spread numérico real para el equipo visitante (para la proyección y el input de Winpot)
+      let spreadAwayNum = 2.5;
+      let favDiffHome = 1.5; // positivo si gana local, negativo si gana visitante
+      if (odd.details && odd.details !== 'N/D') {
+        const parts = String(odd.details).trim().split(/\s+/);
+        if (parts.length >= 2) {
+          const favAbbr = parts[0].toUpperCase();
+          const num = parseFloat(parts[1]);
+          if (!isNaN(num)) {
+            if (favAbbr === homeAbbr.toUpperCase()) {
+              favDiffHome = Math.abs(num);
+              spreadAwayNum = Math.abs(num);
+            } else if (favAbbr === awayAbbr.toUpperCase()) {
+              favDiffHome = -Math.abs(num);
+              spreadAwayNum = -Math.abs(num);
+            }
+          }
+        }
+      }
       const half = total / 2;
-      const awayProj = Math.round((half - 1.5) * 10) / 10;
-      const homeProj = Math.round((half + 1.5) * 10) / 10;
+      const awayProj = Math.round((half - favDiffHome / 2) * 10) / 10;
+      const homeProj = Math.round((half + favDiffHome / 2) * 10) / 10;
+      const pHomePct = Math.round((normalCdf(favDiffHome / 11.5)) * 100);
+      const pAwayPct = 100 - pHomePct;
       const id = 'nba-' + ev.id;
       const pillClass = state === 'in' ? 'pill-live' : (state === 'post' ? 'pill-ok' : 'pill-ev');
 
       newGames.push({
         id, time: statusText, away: awayName, home: homeName, awayAbbr, homeAbbr,
-        awayScore, homeScore, venue, spread, total, awayProj, homeProj
+        awayScore, homeScore, venue, spread, spreadAwayNum, total, awayProj, homeProj, pAwayPct, pHomePct
       });
 
       rowsHtml += '<tr class="game-row" onclick="openGame(\'' + id + '\')">' +
@@ -643,20 +668,35 @@ async function cargarPartidosNBA(manual) {
         '<td><span class="team-chip">' + logoBadge(awayAbbr, false) + '<strong>' + awayName + '</strong></span> <span style="color:var(--muted);margin:0 4px;">@</span> <span class="team-chip">' + logoBadge(homeAbbr, false) + '<strong>' + homeName + '</strong></span></td>' +
         '<td style="color:var(--muted);font-size:.82rem">' + venue + '</td>' +
         '<td>' + spread + '</td><td>' + total + '</td>' +
-        '<td><div style="font-size:.76rem">46% / 54%</div><div class="prob-bar"><div class="prob-away" style="width:46%"></div><div class="prob-home" style="width:54%"></div></div></td>' +
+        '<td><div style="font-size:.76rem">' + pAwayPct + '% / ' + pHomePct + '%</div><div class="prob-bar"><div class="prob-away" style="width:' + pAwayPct + '%"></div><div class="prob-home" style="width:' + pHomePct + '%"></div></div></td>' +
         '<td><span class="pill ' + pillClass + '">' + (hasScore ? ('VIVO ' + awayScore + '-' + homeScore) : spread) + '</span></td>' +
         '<td><button type="button" class="btn-outline" onclick="event.stopPropagation();openGame(\'' + id + '\')">Ver →</button></td>' +
       '</tr>';
       optsHtml += '<option value="' + id + '">' + statusText + ' — ' + awayName + ' @ ' + homeName + '</option>';
     });
 
+    const prevSelectedId = currentGame ? currentGame.id : (document.getElementById('game-select') ? document.getElementById('game-select').value : null);
     GAMES = newGames;
     document.getElementById('dashboard-tbody').innerHTML = rowsHtml;
-    document.getElementById('game-select').innerHTML = optsHtml;
+    const selEl = document.getElementById('game-select');
+    if (selEl) {
+      selEl.innerHTML = optsHtml;
+      if (prevSelectedId && GAMES.some(g => g.id === prevSelectedId)) {
+        selEl.value = prevSelectedId;
+        currentGame = GAMES.find(g => g.id === prevSelectedId);
+      } else {
+        currentGame = GAMES[0];
+        if (currentGame) selEl.value = currentGame.id;
+      }
+    }
     document.getElementById('kpi-total-games').textContent = newGames.length + ' partidos';
     document.getElementById('kpi-live-games').textContent = liveCount + ' en vivo';
-    currentGame = GAMES[0];
     renderLiveTab();
+    // Si está abierta la pestaña de análisis de partido, actualiza líneas y marcador en vivo al instante
+    const gameTab = document.getElementById('tab-game');
+    if (gameTab && !gameTab.classList.contains('hidden')) {
+      renderGameView();
+    }
 
     const now = new Date();
     badge.textContent = 'En vivo NBA • ' + newGames.length + ' partidos (' + String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0') + ')';
